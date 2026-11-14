@@ -39,6 +39,9 @@ $.widget( "ui.jtlItem", {
 
      uiw._item$ = $('#' + uiw.options.itemName);
 
+     // Event namespace of this instance: _destroy unbinds exactly what _create bound.
+     uiw._ns = '.jtl' + String(uiw.options.itemName).replace(/[^\w$-]/g, '_') + '_' + uiw.uuid;
+
      uiw._values = {
         fieldSize: 30,
         fieldMaxLength: 80,
@@ -50,6 +53,10 @@ $.widget( "ui.jtlItem", {
         totalLanguages: 0,
         disabled: false,
         newRecord: false,
+        // The language we write to is options.lang. When the item shows another language's
+        // text instead (data-fallback-lang), this is that text: it is on show, not stored.
+        fallbackLang: null,
+        fallbackText: null,
         popupClass: DIALOG_POPUP_CLASS,
         popupSEL: 'div.' + DIALOG_POPUP_CLASS,
         controllerMode: uiw.options.controllerMode
@@ -57,7 +64,9 @@ $.widget( "ui.jtlItem", {
 
      uiw._elements = {
         $window: {},
-        $document: {},
+        $document: {},   // the top document: only the translations popup lives there
+        $pageWindow: {},
+        $page: {},       // the document of the page that renders the item
         $body: {},
         $itemset: {},
         $mlsButton: {},
@@ -103,13 +112,31 @@ $.widget( "ui.jtlItem", {
 
     // Which position language are we using
     uiw._values.curr_lang_index = uiw._getLanguageIndex(uiw.options.lang);
-    
+
+    // A fallback display (the server shows another language's text because ours is missing)
+    // never changes the language we write to. Remember the text on show so that it is not
+    // saved as our language until the user changes it.
+    uiw._values.fallbackLang = uiw._item$.attr('data-fallback-lang') || null;
+    uiw._values.fallbackText = uiw._values.fallbackLang ? uiw._item$.val() : null;
+
     // Sync our JSON data-value attribute with the actual value in the correct language, but
-    // also during page submit to make sure we submit the correct value 
+    // also during page submit to make sure we submit the correct value. The submit event is
+    // triggered on the document of the page that renders the item, not on the top document
+    // (which a drawer or dialog page does not submit through). Every registration carries
+    // this instance's namespace so that _destroy can remove it.
     uiw._item$
-       .bind('change', {uiw: uiw}, uiw._syncJSONdata);
-    uiw._elements.$document
-       .bind('apexbeforepagesubmit', {uiw: uiw}, uiw._syncJSONdata);
+       .bind('change' + uiw._ns, {uiw: uiw}, uiw._syncJSONdata);
+    uiw._elements.$page
+       .bind('apexbeforepagesubmit' + uiw._ns, {uiw: uiw}, uiw._syncJSONdata);
+
+    // A page that goes away (a closed drawer) releases the widget. A page that is only
+    // frozen for the back/forward cache (persisted) may come back and keeps it.
+    uiw._elements.$pageWindow
+       .on('pagehide' + uiw._ns, function(event) {
+          if (!(event.originalEvent && event.originalEvent.persisted)) {
+             uiw.destroy();
+          }
+       });
 
     uiw._elements.$mlsButton
        .bind('click', {uiw: uiw}, uiw._handleOpenClick);
@@ -118,11 +145,22 @@ $.widget( "ui.jtlItem", {
     uiw._initApexItem();
 
     // apex.jQuery(window).on("theme42ready", function() {
-    apex.jQuery(window).on("interactivegridviewmodelcreate", function(event, ui) { // will this work for multiple IG?
+    uiw._elements.$pageWindow.on("interactivegridviewmodelcreate" + uiw._ns, function(event, ui) { // will this work for multiple IG?
       // init the grid values, but wait until the grid is ready
       uiw._initGridConfig();
     });
 
+  },
+
+
+  // Remove every registration _create made on a document or window that outlives the widget.
+  _destroy: function() {
+    var uiw = this;
+
+    uiw._item$.unbind(uiw._ns);
+    uiw._elements.$page.unbind(uiw._ns);
+    uiw._elements.$pageWindow.off(uiw._ns);
+    uiw._elements.$mlsButton.unbind('click', uiw._handleOpenClick);
   },
 
 
@@ -221,6 +259,11 @@ $.widget( "ui.jtlItem", {
           text = uiw._getTL(uiw.options.lang);
           if (text === undefined || text === null) {
               text = pDisplayValue || "";
+              // This text is on show for a language the JSON lacks: do not save it as ours
+              uiw._values.fallbackText = text;
+          }
+          else {
+              uiw._values.fallbackText = null;
           }
 
           // Always pass the text: .val() without an argument is a getter that
@@ -304,6 +347,10 @@ $.widget( "ui.jtlItem", {
      uiw._elements.$window = uiw._topApex.jQuery(window);
      uiw._elements.$document = uiw._topApex.jQuery(window.top.document);
      uiw._elements.$body = uiw._topApex.jQuery(window.top.document.body);
+
+     // The page that renders the item: its document receives the submit event.
+     uiw._elements.$pageWindow = apex.jQuery(window);
+     uiw._elements.$page = apex.jQuery(document);
 
   },
 
@@ -442,11 +489,13 @@ $.widget( "ui.jtlItem", {
         // save the new text into the JSON structure for the current language
         uiw._values.dataJSON[uiw._values.curr_lang_index].tl = uiw._item$.val();
      }
-     else if (uiw._item$.val() !== "") {
-        // The JSON has no entry for the current language. Add one so the text is
-        // saved, it must never end up in another language.
+     else if (uiw._item$.val() !== "" && uiw._item$.val() !== uiw._values.fallbackText) {
+        // The JSON has no entry for the current language (options.lang, never the language of a
+        // fallback text on show). Add one so the text is saved, it must never end up in another
+        // language. The fallback text itself is not an edit, so it is not saved.
         uiw._values.dataJSON.push({"l": uiw.options.lang, "tl": uiw._item$.val()});
         uiw._values.curr_lang_index = uiw._values.dataJSON.length - 1;
+        uiw._values.fallbackText = null;
      }
 
      uiw._syncLanguageMap();

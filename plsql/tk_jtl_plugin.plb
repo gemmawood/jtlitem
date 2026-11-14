@@ -53,22 +53,25 @@ end log_error;
 
 /**
  * given a JTL JSON structure find the display value for the language
- *
+ * When the JSON has no entry for the language, the first entry is displayed instead.
+ * x_display_language is the language of the text returned: it differs from
+ * p_for_language for that fallback, and is never the language the item writes to.
  *
  * @example
- * 
+ *
  * @issue
  *
  * @author Jorge Rimblas
  * @created May 21, 2020
- * @param x_result_status
+ * @param x_display_value the text to display
+ * @param x_display_language the language of x_display_value
  * @return
  */
 procedure set_display_value(
-      p_jtl_value     in  gt_string
-    , p_for_language  in  gt_string
-    , x_display_value out gt_string
-    , x_language      out gt_string
+      p_jtl_value        in  gt_string
+    , p_for_language     in  gt_string
+    , x_display_value    out gt_string
+    , x_display_language out gt_string
   )
 is
   $IF $$OOS_LOGGER $THEN
@@ -115,7 +118,7 @@ begin
     apex_debug.message('Didn''t find a language match, using the 1st language: %s', l_language);
   end if;
 
-  x_language := l_language;
+  x_display_language := l_language;
   x_display_value := l_display_value;
 
   log('END', l_scope);
@@ -158,7 +161,8 @@ is
   c_name           constant varchar2(30) := apex_plugin.get_input_name_for_item;
 
   l_default_language        gt_string;
-  l_language                gt_string;
+  l_display_language        gt_string;
+  l_fallback_attribute      gt_string;
   l_edit_languages          boolean := false;
   l_languages_list          gt_string;
   l_dialog_title            gt_string := p_item.plain_label;
@@ -205,15 +209,21 @@ begin
 
 
   if p_param.value is null or p_param.value_set_by_controller then
-    l_language := l_default_language;
     l_display_value := null;
   else
     set_display_value(
-        p_jtl_value     => p_param.value
-      , p_for_language  => l_default_language
-      , x_display_value => l_display_value
-      , x_language      => l_language
+        p_jtl_value          => p_param.value
+      , p_for_language       => l_default_language
+      , x_display_value      => l_display_value
+      , x_display_language   => l_display_language
     );
+  end if;
+
+  -- The configured (or session) language is always the language the item writes to.
+  -- When the text on show belongs to another language (the JSON has none for ours),
+  -- mark it as a fallback so the browser never saves it as ours.
+  if l_display_language is not null and l_display_language <> l_default_language then
+    l_fallback_attribute := 'data-fallback-lang="' || apex_escape.html_attribute(p_string => l_display_language) || '" ';
   end if;
 
 
@@ -249,9 +259,10 @@ begin
       sys.htp.prn(
           '<input type="text"'
                || apex_plugin_util.get_element_attributes(p_item, c_name, 'jtlitem apex-item-text text_field')
-               || 'size="' || p_item.element_width||'" '
-               || 'maxlength="'||p_item.element_max_length||'" '
-               || 'data-lang="' || sys.htf.escape_sc(l_language) || '" '
+               || 'size="' || apex_escape.html_attribute(p_string => to_char(p_item.element_width))||'" '
+               || 'maxlength="'||apex_escape.html_attribute(p_string => to_char(p_item.element_max_length))||'" '
+               || 'data-lang="' || apex_escape.html_attribute(p_string => l_default_language) || '" '
+               || l_fallback_attribute
                || p_item.element_attributes
                || 'value="');
       apex_plugin_util.print_escaped_value(l_display_value);
@@ -266,10 +277,11 @@ begin
       sys.htp.prn(
           '<textarea '
                || apex_plugin_util.get_element_attributes(p_item, c_name, 'jtlitem apex-item-textarea textarea')
-               || 'data-lang="' || sys.htf.escape_sc(l_language) || '" '
-               || 'maxlength="'||p_item.element_max_length||'" '
-               || 'cols="' || p_item.element_width||'" '
-               || 'rows="' || p_item.element_height||'" '
+               || 'data-lang="' || apex_escape.html_attribute(p_string => l_default_language) || '" '
+               || l_fallback_attribute
+               || 'maxlength="'||apex_escape.html_attribute(p_string => to_char(p_item.element_max_length))||'" '
+               || 'cols="' || apex_escape.html_attribute(p_string => to_char(p_item.element_width))||'" '
+               || 'rows="' || apex_escape.html_attribute(p_string => to_char(p_item.element_height))||'" '
                || p_item.element_attributes);
       sys.htp.prn(' data-value="');
       apex_plugin_util.print_escaped_value(p_param.value);
@@ -288,7 +300,7 @@ begin
     apex_javascript.add_onload_code (
       p_code => '$("#'|| p_item.name || '").jtlItem({' || l_crlf
                       || apex_javascript.add_attribute('itemName', p_item.name, true, true) || l_crlf
-                      || apex_javascript.add_attribute('lang', l_language, true, true) || l_crlf
+                      || apex_javascript.add_attribute('lang', l_default_language, true, true) || l_crlf
                       || apex_javascript.add_attribute('lang_codes', l_languages_list, false, true) || l_crlf
                       || apex_javascript.add_attribute('messages', l_messages, false, true) || l_crlf
                       || apex_javascript.add_attribute('itemType', l_item_type, false, true) || l_crlf
@@ -403,7 +415,8 @@ begin
           -- Hmmm, the language that is null is NOT the one displayed to the user
           -- add the language code as a prefix to the error.
           apex_debug.message('A different language is null');
-          l_error_suffix := '[' || l_language || '] ';
+          -- l_language comes from the submitted JSON and APEX shows this message as HTML
+          l_error_suffix := '[' || apex_escape.html(p_string => l_language) || '] ';
         end if;
       end if;
       l_idx := l_idx + 1;
