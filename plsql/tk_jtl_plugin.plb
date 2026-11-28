@@ -447,6 +447,10 @@ begin
       if apex_json.get_value_kind(p_path => '[%d].l', p0 => l_idx) = apex_json.c_varchar2 then
         l_language := apex_json.get_varchar2(p_path => '[%d].l', p0 => l_idx);
       end if;
+      -- A language code of only spaces names no language: refuse it like a missing one.
+      if not regexp_like(l_language, '[^[:space:]]') then
+        l_language := null;
+      end if;
       if apex_json.get_value_kind(p_path => '[%d].tl', p0 => l_idx) = apex_json.c_varchar2 then
         l_display_value := apex_json.get_varchar2(p_path => '[%d].tl', p0 => l_idx);
       end if;

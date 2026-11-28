@@ -60,6 +60,8 @@ $.widget( "ui.jtlItem", {
         // _writeTranslation. The language we write to is always options.lang.
         loaded: Object.create(null),
         shown: null,
+        // The text the item shows while our language has no translation (_rememberLoaded).
+        untranslatedText: "",
         popupShown: Object.create(null),
         popupClass: DIALOG_POPUP_CLASS,
         popupSEL: 'div.' + DIALOG_POPUP_CLASS,
@@ -468,7 +470,9 @@ $.widget( "ui.jtlItem", {
         uiw._values.newRecord = true;
      }
      else {
-       uiw._values.dataJSON = input_data;
+       // Only an array holds translations: a scalar such as "Legacy name" holds none, and
+       // keeping it would break the first write (push).
+       uiw._values.dataJSON = Array.isArray(input_data) ? input_data : [];
        uiw._values.newRecord = false;
      }
 
@@ -557,10 +561,12 @@ $.widget( "ui.jtlItem", {
 
 
   // Remember each language's translation as loaded. The first entry of a language is the one
-  // the item writes to (_getLanguageIndex).
+  // the item writes to (_getLanguageIndex). Remember too what the item shows while our language
+  // has no translation: the text loaded with none (a fallback text, or ""), else "".
   _rememberLoaded: function() {
      var uiw = this,
          tags = uiw._values.dataJSON,
+         ours,
          i;
 
      uiw._values.loaded = Object.create(null);
@@ -569,6 +575,9 @@ $.widget( "ui.jtlItem", {
            uiw._values.loaded[tags[i].l] = {present: true, tl: tags[i].tl};
         }
      }
+     ours = uiw._values.loaded[uiw.options.lang];
+     uiw._values.untranslatedText =
+        (ours && ours.tl !== undefined && ours.tl !== null) ? "" : uiw._item$.val();
   },
 
 
@@ -633,10 +642,13 @@ $.widget( "ui.jtlItem", {
      // the positions of the languages may have changed, find ours again
      uiw._values.curr_lang_index = uiw._getLanguageIndex(uiw.options.lang);
 
+     // Show our translation. With none (a cleared field restored a null or no entry), show what
+     // the item showed for none, never the text of the translation just cleared.
      display_value = uiw._getTL(uiw.options.lang);
-     if (display_value !== undefined && display_value !== null) {
-        uiw._item$.val(display_value);
+     if (display_value === undefined || display_value === null) {
+        display_value = uiw._values.untranslatedText;
      }
+     uiw._item$.val(display_value);
      uiw._rememberShown();
      uiw._signalChange();
 
