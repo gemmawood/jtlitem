@@ -54,10 +54,13 @@ $.widget( "ui.jtlItem", {
         totalLanguages: 0,
         disabled: false,
         newRecord: false,
-        // The language we write to is options.lang. When the item shows another language's
-        // text instead (data-fallback-lang), this is that text: it is on show, not stored.
-        fallbackLang: null,
-        fallbackText: null,
+        // Each language's translation as loaded ({present, tl}), the item's text on show with
+        // the translation behind it ({present, tl, text}), and the same for each popup field.
+        // Text left as shown, or typed back to the loaded text, keeps that translation: see
+        // _writeTranslation. The language we write to is always options.lang.
+        loaded: Object.create(null),
+        shown: null,
+        popupShown: Object.create(null),
         popupClass: DIALOG_POPUP_CLASS,
         popupSEL: 'div.' + DIALOG_POPUP_CLASS,
         controllerMode: uiw.options.controllerMode
@@ -114,11 +117,11 @@ $.widget( "ui.jtlItem", {
     // Which position language are we using
     uiw._values.curr_lang_index = uiw._getLanguageIndex(uiw.options.lang);
 
-    // A fallback display (the server shows another language's text because ours is missing)
-    // never changes the language we write to. Remember the text on show so that it is not
-    // saved as our language until the user changes it.
-    uiw._values.fallbackLang = uiw._item$.attr('data-fallback-lang') || null;
-    uiw._values.fallbackText = uiw._values.fallbackLang ? uiw._item$.val() : null;
+    // The text the page rendered may be another language's (data-fallback-lang: ours is
+    // missing), or our translation without what the item cannot show, such as a line break
+    // in a text input. Unedited, it is never saved: the translation behind it is kept.
+    uiw._rememberLoaded();
+    uiw._rememberShown();
 
     // The value the page rendered: isChanged compares the current value with it, so an edit
     // made only in the translations popup (a French or German text) counts as a change.
@@ -264,17 +267,16 @@ $.widget( "ui.jtlItem", {
           text = uiw._getTL(uiw.options.lang);
           if (text === undefined || text === null) {
               text = pDisplayValue || "";
-              // This text is on show for a language the JSON lacks: do not save it as ours
-              uiw._values.fallbackText = text;
-          }
-          else {
-              uiw._values.fallbackText = null;
           }
 
           // Always pass the text: .val() without an argument is a getter that
           // leaves the previous text in the item for the change handler to save.
           uiw._item$.val(text);
 
+          // The new JSON is what an unedited text keeps (a display value on show for a
+          // language the JSON lacks is never saved as ours).
+          uiw._rememberLoaded();
+          uiw._rememberShown();
        },
        getValue: function() {
           // Text typed into the item without a change event yet is part of the value
@@ -499,20 +501,88 @@ $.widget( "ui.jtlItem", {
           uiw._values.dataJSON[i].tl = uiw._item$.val();
         }
      }
-     else if (uiw._values.curr_lang_index >= 0) {
-        // save the new text into the JSON structure for the current language
-        uiw._values.dataJSON[uiw._values.curr_lang_index].tl = uiw._item$.val();
-     }
-     else if (uiw._item$.val() !== "" && uiw._item$.val() !== uiw._values.fallbackText) {
-        // The JSON has no entry for the current language (options.lang, never the language of a
-        // fallback text on show). Add one so the text is saved, it must never end up in another
-        // language. The fallback text itself is not an edit, so it is not saved.
-        uiw._values.dataJSON.push({"l": uiw.options.lang, "tl": uiw._item$.val()});
-        uiw._values.curr_lang_index = uiw._values.dataJSON.length - 1;
-        uiw._values.fallbackText = null;
+     else {
+        // The text goes into the current language (options.lang, never the language of a
+        // fallback text on show), which gets an entry if the JSON has none.
+        uiw._writeTranslation(uiw.options.lang, uiw._item$.val(), uiw._values.shown);
+        uiw._values.curr_lang_index = uiw._getLanguageIndex(uiw.options.lang);
      }
 
      uiw._syncLanguageMap();
+  },
+
+
+  // Write the text of a field into a language's translation. Text left as the field showed it
+  // (shown) keeps the translation behind it, and text equal to the loaded translation's restores
+  // that translation: a null, a line break the field cannot show, or no entry at all for a
+  // language the item was loaded without. Any other text is the translation.
+  _writeTranslation: function(lang, text, shown) {
+     var uiw = this,
+         idx = uiw._getLanguageIndex(lang),
+         loaded = uiw._values.loaded[lang] || {present: false},
+         keep;
+
+     if (shown && text === shown.text) {
+        keep = shown;
+     } else if (text === uiw._fieldText(loaded.tl)) {
+        keep = loaded;
+     } else {
+        keep = {present: true, tl: text};
+     }
+
+     if (!keep.present) {
+        if (idx >= 0) {
+           uiw._values.dataJSON.splice(idx, 1);
+        }
+     } else if (idx >= 0) {
+        uiw._values.dataJSON[idx].tl = keep.tl;
+     } else {
+        uiw._values.dataJSON.push({"l": lang, "tl": keep.tl});
+     }
+  },
+
+
+  // The text a field of this item shows for a translation: a text input drops line breaks,
+  // a textarea normalizes them, and no translation shows as "".
+  _fieldText: function(translation) {
+     var field;
+
+     if (translation === undefined || translation === null) {
+        return "";
+     }
+     field = document.createElement(this.options.itemType === "TEXT" ? "input" : "textarea");
+     field.value = String(translation);
+     return field.value;
+  },
+
+
+  // Remember each language's translation as loaded. The first entry of a language is the one
+  // the item writes to (_getLanguageIndex).
+  _rememberLoaded: function() {
+     var uiw = this,
+         tags = uiw._values.dataJSON,
+         i;
+
+     uiw._values.loaded = Object.create(null);
+     for (i = 0; tags.length > i; i += 1) {
+        if (!(tags[i].l in uiw._values.loaded)) {
+           uiw._values.loaded[tags[i].l] = {present: true, tl: tags[i].tl};
+        }
+     }
+  },
+
+
+  // Remember the item's text on show and the translation behind it: none when the text is
+  // another language's (a fallback display).
+  _rememberShown: function() {
+     var uiw = this,
+         idx = uiw._getLanguageIndex(uiw.options.lang);
+
+     uiw._values.shown = {
+        present: idx >= 0,
+        tl: idx >= 0 ? uiw._values.dataJSON[idx].tl : undefined,
+        text: uiw._item$.val()
+     };
   },
 
 
@@ -551,18 +621,8 @@ $.widget( "ui.jtlItem", {
         // back into the dataJSON structure.
         // Find each language by its code: the JSON may order its languages
         // differently than the configuration, leave some out or have more.
-        var idx = uiw._getLanguageIndex(el.dataset.lang);
-
-        // uiw.log(i + "(" + el.dataset.lang + "):" + el.value);
-
-        if (idx >= 0) {
-           uiw._values.dataJSON[idx].tl = el.value;
-        }
-        else if (el.value !== "") {
-           // no entry for this language yet, add one so the text is saved
-           uiw._values.dataJSON.push({"l": el.dataset.lang, "tl": el.value});
-        }
-
+        // A field left as it opened keeps its translation (see _writeTranslation).
+        uiw._writeTranslation(el.dataset.lang, el.value, uiw._values.popupShown[el.dataset.lang]);
      });
 
      uiw._syncLanguageMap();
@@ -577,6 +637,7 @@ $.widget( "ui.jtlItem", {
      if (display_value !== undefined && display_value !== null) {
         uiw._item$.val(display_value);
      }
+     uiw._rememberShown();
      uiw._signalChange();
 
      uiw._elements.$dialog.dialog('close'); // this should cascade to remove the dialog
@@ -652,9 +713,12 @@ $.widget( "ui.jtlItem", {
      );
      rows.append(heading);
 
+     uiw._values.popupShown = Object.create(null);
      $.each(uiw._values.languages, function( index, lang ) {
        // the translation of this language, the JSON may not have one
-       var translation = uiw._getTL(lang),
+       var stored = uiw._getTL(lang),
+           translation = stored,
+           field,
            row = make('tr', {'class': lang === uiw.options.lang ? 'selected' : null}),
            valueCell = make('td', {'class': 't-Report-cell t-Form-inputContainer u-tL'});
 
@@ -663,24 +727,31 @@ $.widget( "ui.jtlItem", {
        }
 
        if (uiw.options.itemType === "TEXT") {
-         valueCell.append(make('input', {
+         field = make('input', {
             type: 'text',
             'class': 'text_field apex-item-text jtlitem-value',
             'data-lang': lang,
             value: translation,
             size: uiw._values.fieldSize,
             maxlength: uiw._values.fieldMaxLength
-         }));
+         });
        }
        else {
-         valueCell.append(make('textarea', {
+         field = make('textarea', {
             'class': 'textarea apex-item-textarea jtlitem-value',
             'data-lang': lang,
             cols: uiw._values.fieldSize,
             rows: uiw._values.fieldRows,
             maxlength: uiw._values.fieldMaxLength
-         }, translation));
+         }, translation);
        }
+       valueCell.append(field);
+       // Apply Changes keeps this translation while the field still shows this text
+       uiw._values.popupShown[lang] = {
+          present: uiw._getLanguageIndex(lang) >= 0,
+          tl: stored,
+          text: field.value
+       };
 
        row.append(make('td', {'class': 't-Report-cell t-Form-inputContainer u-tC'}, lang), valueCell);
        rows.append(row);

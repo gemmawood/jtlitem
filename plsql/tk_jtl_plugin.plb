@@ -63,6 +63,18 @@ begin
 end print_attribute_value;
 
 
+/**
+ * Print a value as element text, such as a textarea's body. It is escaped for HTML text
+ * whatever the item's Escape Special Characters setting, so stored text holding
+ * </textarea> cannot end the field, and the CLOB form puts no length limit on it.
+ */
+procedure print_text_value(p_value in varchar2)
+is
+begin
+  apex_util.prn(p_clob => apex_escape.html_clob(p_string => p_value), p_escape => false);
+end print_text_value;
+
+
 
 /**
  * given a JTL JSON structure find the display value for the language
@@ -98,6 +110,7 @@ is
 
   l_idx               number;
   l_count             number;
+  l_kind              apex_json.t_kind;
   l_found             boolean := false;
 
 begin
@@ -106,7 +119,11 @@ begin
   -- get the value for the language
   apex_json.parse(p_jtl_value);
   log('parsing:' || p_jtl_value, l_scope);
-  l_count := apex_json.get_count(p_path => '.');
+  l_kind := apex_json.get_value_kind(p_path => '.');
+  -- Only an array holds translations: GET_COUNT raises VALUE_ERROR on a scalar such as 123
+  if l_kind = apex_json.c_array then
+    l_count := apex_json.get_count(p_path => '.');
+  end if;
   log('language count:' || l_count, l_scope);
 
   l_idx := 1;
@@ -125,7 +142,7 @@ begin
   end loop;
 
   -- If we didn't find a language match, default to the first entry
-  if not l_found then
+  if not l_found and nvl(l_count, 0) > 0 then
     l_language := apex_json.get_varchar2(p_path => '[%d].l', p0 => 1);
     l_display_value := apex_json.get_varchar2(p_path => '[%d].tl', p0 => 1);
     apex_debug.message('Didn''t find a language match, using the 1st language: %s', l_language);
@@ -298,7 +315,7 @@ begin
       sys.htp.prn(' data-value="');
       print_attribute_value(p_param.value);
       sys.htp.prn('">');
-      sys.htp.prn(apex_plugin_util.escape(p_value => l_display_value, p_escape => p_item.escape_output));
+      print_text_value(l_display_value);
       sys.htp.prn('</textarea>');
     end if;
 
@@ -401,8 +418,11 @@ begin
 
   apex_json.parse(p_param.value);
   apex_debug.message('parsing: %s', p_param.value);
-  l_count := apex_json.get_count(p_path => '.');
   l_kind := apex_json.get_value_kind(p_path => '.');
+  -- Only an array has entries to count: GET_COUNT raises VALUE_ERROR on a scalar such as 123
+  if l_kind = apex_json.c_array then
+    l_count := apex_json.get_count(p_path => '.');
+  end if;
   apex_debug.message('lagunages count: %s', l_count);
 
   -- The item is required, check the "tl" attributes to see if the value is present
@@ -420,17 +440,27 @@ begin
     l_idx := 1;
     -- loop through all the languages or until we find an empty one.
     while not l_found_empty and l_idx <= nvl(l_count,0) loop
-      -- get the current language
-      l_language := apex_json.get_varchar2(p_path => '[%d].l', p0 => l_idx);
-      -- get the translation value for the language
-      l_display_value := apex_json.get_varchar2(p_path => '[%d].tl', p0 => l_idx);
+      -- Read the language and its translation only when each is a string:
+      -- GET_VARCHAR2 would turn 42 or true into text that looks filled in.
+      l_language := null;
+      l_display_value := null;
+      if apex_json.get_value_kind(p_path => '[%d].l', p0 => l_idx) = apex_json.c_varchar2 then
+        l_language := apex_json.get_varchar2(p_path => '[%d].l', p0 => l_idx);
+      end if;
+      if apex_json.get_value_kind(p_path => '[%d].tl', p0 => l_idx) = apex_json.c_varchar2 then
+        l_display_value := apex_json.get_varchar2(p_path => '[%d].tl', p0 => l_idx);
+      end if;
 
       apex_debug.message('language: %s', l_language);
 
-      if l_display_value is null or not regexp_like(l_display_value, '[^[:space:]]') then
-        -- this one is null or only spaces, so we will return a required value error
+      if l_language is null
+         or l_display_value is null
+         or not regexp_like(l_display_value, '[^[:space:]]')
+      then
+        -- no language, or a translation that is missing, not a string or only spaces,
+        -- so we will return a required value error
         l_found_empty := true;
-        if l_language = l_default_language then
+        if l_language is null or l_language = l_default_language then
           apex_debug.message('The current language is null');
           l_error_suffix := '';
         else
