@@ -328,7 +328,9 @@ $.widget( "ui.jtlItem", {
           prevLangIndex = uiw._values.curr_lang_index;
           uiw._initDataJSON(jtlJSON);
           returnValue = uiw._getTL(uiw.options.lang);
-          uiw._initDataJSON(prevjtlJSON);      // restore the value
+          // Restore the list itself: _initDataJSON would seed an empty one with every language
+          uiw._values.dataJSON = prevjtlJSON;
+          uiw._syncLanguageMap();
           uiw._values.newRecord = prevNewRecord;
           uiw._values.curr_lang_index = prevLangIndex;
 
