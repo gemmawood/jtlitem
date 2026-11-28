@@ -48,7 +48,8 @@ $.widget( "ui.jtlItem", {
         dataJSON: {},
         curr_lang_index: 0,
         languages: {},
-        tagMap: {},
+        // No prototype: a language code such as "toString" or "__proto__" finds no inherited value.
+        tagMap: Object.create(null),
         messages: JSON.parse(uiw.options.messages),
         totalLanguages: 0,
         disabled: false,
@@ -118,6 +119,10 @@ $.widget( "ui.jtlItem", {
     // saved as our language until the user changes it.
     uiw._values.fallbackLang = uiw._item$.attr('data-fallback-lang') || null;
     uiw._values.fallbackText = uiw._values.fallbackLang ? uiw._item$.val() : null;
+
+    // The value the page rendered: isChanged compares the current value with it, so an edit
+    // made only in the translations popup (a French or German text) counts as a change.
+    uiw._values.loadedValue = JSON.stringify(uiw._values.dataJSON);
 
     // Sync our JSON data-value attribute with the actual value in the correct language, but
     // also during page submit to make sure we submit the correct value. The submit event is
@@ -272,7 +277,16 @@ $.widget( "ui.jtlItem", {
 
        },
        getValue: function() {
+          // Text typed into the item without a change event yet is part of the value
+          uiw._syncJSONdata();
           return JSON.stringify(uiw._values.dataJSON);
+       },
+       isChanged: function() {
+          // In an Interactive Grid the grid's model tracks changes, row by row
+          if (uiw._values.controllerMode) {
+             return false;
+          }
+          return uiw._values.loadedValue !== this.getValue();
        },
        setFocus: function() {
           uiw._item$.trigger("focus");
@@ -394,7 +408,7 @@ $.widget( "ui.jtlItem", {
      tags = uiw._values.dataJSON;
 
      // http://mattsnider.com/how-to-efficiently-search-a-json-array/
-     uiw._values.tagMap = {};
+     uiw._values.tagMap = Object.create(null);
      for (i = 0; tags.length > i; i += 1) {
          uiw._values.tagMap[tags[i].l] = tags[i].tl;
          // console.log(i, "[" + tags[i].l + "] = ", tags[i].tl)
@@ -587,12 +601,40 @@ $.widget( "ui.jtlItem", {
   },
 
 
+  // Create an element of the top document, where the popup lives. Each value becomes an
+  // attribute value or the element's text, never markup; an attribute without a value is left out.
+  _topElement: function(tagName, attributes, text) {
+     var element = this._elements.$body[0].ownerDocument.createElement(tagName);
+
+     $.each(attributes || {}, function(name, value) {
+        if (value !== undefined && value !== null) {
+           element.setAttribute(name, String(value));
+        }
+     });
+     if (text !== undefined && text !== null) {
+        element.textContent = String(text);
+     }
+     return element;
+  },
+
+
   _showDialog: function() {
      var uiw = this,
          DIALOG_CLASS = 'ui-dialog',  // we prefer it to 'ui-dialog--apex' to avoid re-centering
-         langTable,
-         dialogPosition,
-         dialogHtml;
+         messages = uiw._values.messages,
+         make = function(tagName, attributes, text) {
+            return uiw._topElement(tagName, attributes, text);
+         },
+         rows = make('tbody'),
+         heading = make('tr'),
+         table = make('table', {'class': 't-Report-report', summary: 'Available Translations'}),
+         cancelButton = make('button', {type: 'button', 'class': 'jtlitem-cancel-button t-Button'}),
+         saveButton = make('button', {type: 'button', 'class': 'jtlitem-save-button t-Button t-Button--hot'}),
+         buttons = make('div', {'class': 'jtlitem-button-container'}),
+         content = make('div', {'class': 'jtlitem-content'}),
+         container = make('div', {'class': 'jtlitem-container ui-widget'}),
+         popup = make('div', {'class': uiw._values.popupClass}),
+         dialogPosition;
 
      uiw.log("_showDialog");
 
@@ -602,61 +644,61 @@ $.widget( "ui.jtlItem", {
         uiw._initGridConfig();
      }
 
-     langTable = 
-           '<table class="t-Report-report" summary="Available Translations">\n' +
-           ' <tr>\n' +
-           '  <th class="t-Report-colHead">' + uiw._values.messages.languageLabel + '</th>' +
-           '  <th class="t-Report-colHead u-tL">' + uiw._values.messages.languageValue + '</th>' +
-           ' </tr>\n';
-           // ' <tr>\n';
+     // The popup is built from elements: a language code, a message, a translation or a field
+     // size is set as text or as an attribute value, so none of them can add markup.
+     heading.append(
+        make('th', {'class': 't-Report-colHead'}, messages.languageLabel),
+        make('th', {'class': 't-Report-colHead u-tL'}, messages.languageValue)
+     );
+     rows.append(heading);
 
      $.each(uiw._values.languages, function( index, lang ) {
        // the translation of this language, the JSON may not have one
-       var translation = uiw._getTL(lang);
+       var translation = uiw._getTL(lang),
+           row = make('tr', {'class': lang === uiw.options.lang ? 'selected' : null}),
+           valueCell = make('td', {'class': 't-Report-cell t-Form-inputContainer u-tL'});
+
        if (translation === undefined || translation === null) {
          translation = "";
        }
 
-       langTable +=
-       ' <tr' + (lang === uiw.options.lang? ' class="selected"':'') + '>\n' +
-       '  <td class="t-Report-cell t-Form-inputContainer u-tC">' + apex.util.escapeHTMLAttr(lang) + '</td>' +
-       '  <td class="t-Report-cell t-Form-inputContainer u-tL">';
        if (uiw.options.itemType === "TEXT") {
-         langTable +=
-         '    <input type="text" class="text_field apex-item-text jtlitem-value" data-lang="' + lang + '" value="' + apex.util.escapeHTMLAttr(translation) + '" size="' + uiw._values.fieldSize + '" maxlength="' + uiw._values.fieldMaxLength + '"></td>';
+         valueCell.append(make('input', {
+            type: 'text',
+            'class': 'text_field apex-item-text jtlitem-value',
+            'data-lang': lang,
+            value: translation,
+            size: uiw._values.fieldSize,
+            maxlength: uiw._values.fieldMaxLength
+         }));
        }
        else {
-         langTable +=
-         '    <textarea class="textarea apex-item-textarea jtlitem-value" data-lang="' + lang + '"' +
-              ' cols="' + uiw._values.fieldSize + '" rows="' + uiw._values.fieldRows + '"' + 
-              ' maxlength="' + uiw._values.fieldMaxLength + '"' + 
-              '>' + apex.util.escapeHTMLAttr(translation) + '</textarea>';
+         valueCell.append(make('textarea', {
+            'class': 'textarea apex-item-textarea jtlitem-value',
+            'data-lang': lang,
+            cols: uiw._values.fieldSize,
+            rows: uiw._values.fieldRows,
+            maxlength: uiw._values.fieldMaxLength
+         }, translation));
        }
 
-       langTable +=
-        ' </tr>\n';
+       row.append(make('td', {'class': 't-Report-cell t-Form-inputContainer u-tC'}, lang), valueCell);
+       rows.append(row);
      });
-     langTable +=
-     '</table>\n';
+     table.append(rows);
 
-      dialogHtml =
-           '<div class="' + uiw._values.popupClass + '"><div class="jtlitem-container ui-widget">\n' +
-           '  <div class="jtlitem-button-container">\n' +
-           '     <button class="jtlitem-cancel-button t-Button">' +
-           '       <span class="t-Button-label">' + uiw._values.messages.cancelButton + '</span>' +
-           // '       <span class="ui-icon ui-icon-close"></span>' + 
-           '     </button>\n' +
-           '     <button class="jtlitem-save-button t-Button t-Button--hot">' + 
-           '       <span class="t-Button-label">' + uiw._values.messages.applyChanges + '</span>' +
-           '       <span class="t-Icon t-Icon--right fa fa-check"></span>' + 
-           '     </button>\n' +
-           '  </div>\n' +
-           '  <div class="jtlitem-content">\n' +
-              langTable +
-           '  </div>\n' +
-           '</div></div>\n';
+     cancelButton.append(make('span', {'class': 't-Button-label'}, messages.cancelButton));
+     saveButton.append(
+        make('span', {'class': 't-Button-label'}, messages.applyChanges),
+        ' ',
+        make('span', {'class': 't-Icon t-Icon--right fa fa-check'})
+     );
+     buttons.append(cancelButton, ' ', saveButton);
+     content.append(table);
+     container.append(buttons, content);
+     popup.append(container);
 
-     uiw._elements.$body.append(dialogHtml);
+     uiw._elements.$body.append(popup);
 
      // ready a dialog container by creating a div
      // uiw._elements.$dialog = $(popupSEL);

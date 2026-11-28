@@ -52,6 +52,19 @@ end log_error;
 
 
 /**
+ * Print a value inside a double-quoted attribute. It is escaped for an attribute whatever
+ * the item's Escape Special Characters setting, and the CLOB form puts no length limit on
+ * the escaped text (attribute escaping turns a space into six characters).
+ */
+procedure print_attribute_value(p_value in varchar2)
+is
+begin
+  apex_util.prn(p_clob => apex_escape.html_attribute_clob(p_string => p_value), p_escape => false);
+end print_attribute_value;
+
+
+
+/**
  * given a JTL JSON structure find the display value for the language
  * When the JSON has no entry for the language, the first entry is displayed instead.
  * x_display_language is the language of the text returned: it differs from
@@ -264,11 +277,10 @@ begin
                || 'data-lang="' || apex_escape.html_attribute(p_string => l_default_language) || '" '
                || l_fallback_attribute
                || p_item.element_attributes
-               || 'value="');
-      apex_plugin_util.print_escaped_value(l_display_value);
-      sys.htp.prn('"');
-      sys.htp.prn(' data-value="');
-      apex_plugin_util.print_escaped_value(p_param.value);
+               || ' value="');
+      print_attribute_value(l_display_value);
+      sys.htp.prn('" data-value="');
+      print_attribute_value(p_param.value);
       sys.htp.prn('"/>');
     else
       -- Textareas don't use a value attribute, instead they contain their value 
@@ -284,8 +296,8 @@ begin
                || 'rows="' || apex_escape.html_attribute(p_string => to_char(p_item.element_height))||'" '
                || p_item.element_attributes);
       sys.htp.prn(' data-value="');
-      apex_plugin_util.print_escaped_value(p_param.value);
-      sys.htp.prn('"/>');
+      print_attribute_value(p_param.value);
+      sys.htp.prn('">');
       sys.htp.prn(apex_plugin_util.escape(p_value => l_display_value, p_escape => p_item.escape_output));
       sys.htp.prn('</textarea>');
     end if;
@@ -298,7 +310,7 @@ begin
     end if;
 
     apex_javascript.add_onload_code (
-      p_code => '$("#'|| p_item.name || '").jtlItem({' || l_crlf
+      p_code => '$(' || apex_escape.js_literal(p_string => '#' || p_item.name) || ').jtlItem({' || l_crlf
                       || apex_javascript.add_attribute('itemName', p_item.name, true, true) || l_crlf
                       || apex_javascript.add_attribute('lang', l_default_language, true, true) || l_crlf
                       || apex_javascript.add_attribute('lang_codes', l_languages_list, false, true) || l_crlf
@@ -376,6 +388,7 @@ is
 
   l_idx               number;
   l_count             number;
+  l_kind              apex_json.t_kind;
   l_found_empty       boolean := false;
 
 begin
@@ -389,13 +402,22 @@ begin
   apex_json.parse(p_param.value);
   apex_debug.message('parsing: %s', p_param.value);
   l_count := apex_json.get_count(p_path => '.');
+  l_kind := apex_json.get_value_kind(p_path => '.');
   apex_debug.message('lagunages count: %s', l_count);
 
   -- The item is required, check the "tl" attributes to see if the value is present
   if p_item.is_required then
     apex_debug.message('p_item.is_required = true', l_count);
-    l_idx := 1;
     l_found_empty := false;
+    -- A required value is a non-empty array of translations: [], {}, null or a
+    -- number holds none, so it is refused like an empty translation.
+    if l_kind is null
+       or l_kind <> apex_json.c_array
+       or nvl(l_count, 0) = 0
+    then
+      l_found_empty := true;
+    end if;
+    l_idx := 1;
     -- loop through all the languages or until we find an empty one.
     while not l_found_empty and l_idx <= nvl(l_count,0) loop
       -- get the current language
@@ -405,8 +427,8 @@ begin
 
       apex_debug.message('language: %s', l_language);
 
-      if l_display_value is null then
-        -- this one is null, so we will return a required value error
+      if l_display_value is null or not regexp_like(l_display_value, '[^[:space:]]') then
+        -- this one is null or only spaces, so we will return a required value error
         l_found_empty := true;
         if l_language = l_default_language then
           apex_debug.message('The current language is null');
