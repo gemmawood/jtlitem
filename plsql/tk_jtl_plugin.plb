@@ -118,7 +118,7 @@ begin
 
   -- get the value for the language
   apex_json.parse(p_jtl_value);
-  log('parsing:' || p_jtl_value, l_scope);
+  log('parsing: bytes=' || lengthb(p_jtl_value), l_scope);
   l_kind := apex_json.get_value_kind(p_path => '.');
   -- Only an array holds translations: GET_COUNT raises VALUE_ERROR on a scalar such as 123
   if l_kind = apex_json.c_array then
@@ -130,11 +130,11 @@ begin
   l_found := false;
   while not l_found and l_idx <= nvl(l_count,0) loop
     l_language := apex_json.get_varchar2(p_path => '[%d].l', p0 => l_idx);
-    log('language:' || l_language, l_scope);
+    log('language: bytes=' || lengthb(l_language), l_scope);
 
     if l_language = p_for_language then
       l_display_value := apex_json.get_varchar2(p_path => '[%d].tl', p0 => l_idx);
-      log('Translation:' || l_display_value, l_scope);
+      log('Translation: bytes=' || lengthb(l_display_value), l_scope);
       l_found := true;
     end if;
     l_idx := l_idx + 1;
@@ -145,7 +145,7 @@ begin
   if not l_found and nvl(l_count, 0) > 0 then
     l_language := apex_json.get_varchar2(p_path => '[%d].l', p0 => 1);
     l_display_value := apex_json.get_varchar2(p_path => '[%d].tl', p0 => 1);
-    apex_debug.message('Didn''t find a language match, using the 1st language: %s', l_language);
+    apex_debug.message('Using the first language: bytes=%s', lengthb(l_language));
   end if;
 
   x_display_language := l_language;
@@ -228,12 +228,12 @@ begin
       into l_default_language
       from apex_applications
      where application_id = apex_application.get_application_id;
-     log('fallback language:' || l_default_language, l_scope);
+     log('fallback language: bytes=' || lengthb(l_default_language), l_scope);
   end if;
 
 
-  log('l_languages_list:' || l_languages_list, l_scope);
-  log('l_default_language:' || l_default_language, l_scope);
+  log('l_languages_list: bytes=' || lengthb(l_languages_list), l_scope);
+  log('l_default_language: bytes=' || lengthb(l_default_language), l_scope);
 
   apex_plugin_util.debug_item(p_plugin, p_item);
 
@@ -417,7 +417,7 @@ begin
   l_languages_list := apex_plugin_util.get_plsql_function_result(p_plugin.attributes.get_varchar2('attribute_01')); -- Enabled Language List
 
   apex_json.parse(p_param.value);
-  apex_debug.message('parsing: %s', p_param.value);
+  apex_debug.message('parsing: bytes=%s', lengthb(p_param.value));
   l_kind := apex_json.get_value_kind(p_path => '.');
   -- Only an array has entries to count: GET_COUNT raises VALUE_ERROR on a scalar such as 123
   if l_kind = apex_json.c_array then
@@ -455,7 +455,7 @@ begin
         l_display_value := apex_json.get_varchar2(p_path => '[%d].tl', p0 => l_idx);
       end if;
 
-      apex_debug.message('language: %s', l_language);
+      apex_debug.message('language: bytes=%s', lengthb(l_language));
 
       if l_language is null
          or l_display_value is null
