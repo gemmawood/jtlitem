@@ -192,7 +192,6 @@ is
 
   l_default_language        gt_string;
   l_display_language        gt_string;
-  l_fallback_attribute      gt_string;
   l_edit_languages          boolean := false;
   l_languages_list          gt_string;
   l_dialog_title            gt_string := p_item.plain_label;
@@ -205,6 +204,17 @@ is
   l_onload_code       gt_string;
 
   l_crlf              char(2) := chr(13)||chr(10);
+  -- The configured language stays the write target. Stream the first entry's
+  -- language separately because even its escaped value alone can exceed 32K.
+  procedure print_fallback_language
+  is
+  begin
+    if l_display_language is not null and l_display_language <> l_default_language then
+      sys.htp.prn(' data-fallback-lang="');
+      print_attribute_value(l_display_language);
+      sys.htp.prn('"');
+    end if;
+  end print_fallback_language;
 
 begin
   log('START', l_scope);
@@ -235,9 +245,6 @@ begin
   log('l_languages_list: bytes=' || lengthb(l_languages_list), l_scope);
   log('l_default_language: bytes=' || lengthb(l_default_language), l_scope);
 
-  apex_plugin_util.debug_item(p_plugin, p_item);
-
-
   if p_param.value is null or p_param.value_set_by_controller then
     l_display_value := null;
   else
@@ -248,14 +255,6 @@ begin
       , x_display_language   => l_display_language
     );
   end if;
-
-  -- The configured (or session) language is always the language the item writes to.
-  -- When the text on show belongs to another language (the JSON has none for ours),
-  -- mark it as a fallback so the browser never saves it as ours.
-  if l_display_language is not null and l_display_language <> l_default_language then
-    l_fallback_attribute := 'data-fallback-lang="' || apex_escape.html_attribute(p_string => l_display_language) || '" ';
-  end if;
-
 
   -- If a page item saves state, we have to call the get_input_name_for_page_item
   -- to render the internal hidden p_arg_names field. It will also return the
@@ -292,11 +291,12 @@ begin
                || 'size="' || apex_escape.html_attribute(p_string => to_char(p_item.element_width))||'" '
                || 'maxlength="'||apex_escape.html_attribute(p_string => to_char(p_item.element_max_length))||'" '
                || 'data-lang="' || apex_escape.html_attribute(p_string => l_default_language) || '" '
-               || l_fallback_attribute
                || p_item.element_attributes
                || ' value="');
       print_attribute_value(l_display_value);
-      sys.htp.prn('" data-value="');
+      sys.htp.prn('"');
+      print_fallback_language;
+      sys.htp.prn(' data-value="');
       print_attribute_value(p_param.value);
       sys.htp.prn('"/>');
     else
@@ -307,11 +307,11 @@ begin
           '<textarea '
                || apex_plugin_util.get_element_attributes(p_item, c_name, 'jtlitem apex-item-textarea textarea')
                || 'data-lang="' || apex_escape.html_attribute(p_string => l_default_language) || '" '
-               || l_fallback_attribute
                || 'maxlength="'||apex_escape.html_attribute(p_string => to_char(p_item.element_max_length))||'" '
                || 'cols="' || apex_escape.html_attribute(p_string => to_char(p_item.element_width))||'" '
                || 'rows="' || apex_escape.html_attribute(p_string => to_char(p_item.element_height))||'" '
                || p_item.element_attributes);
+      print_fallback_language;
       sys.htp.prn(' data-value="');
       print_attribute_value(p_param.value);
       sys.htp.prn('">');
@@ -402,6 +402,9 @@ is
   l_language          gt_string;
   l_display_value     gt_string;
   l_error_suffix      gt_string;
+  l_error_language    gt_string;
+  c_error_language_bytes constant pls_integer := 64;
+  c_max_message_bytes constant pls_integer := 32767;
 
   l_idx               number;
   l_count             number;
@@ -471,8 +474,12 @@ begin
           -- Hmmm, the language that is null is NOT the one displayed to the user
           -- add the language code as a prefix to the error.
           apex_debug.message('A different language is null');
-          -- l_language comes from the submitted JSON and APEX shows this message as HTML
-          l_error_suffix := '[' || apex_escape.html(p_string => l_language) || '] ';
+          -- Limit only the error prefix, on whole characters, before HTML escaping.
+          l_error_language := substrc(l_language, 1, c_error_language_bytes);
+          while lengthb(l_error_language) > c_error_language_bytes loop
+            l_error_language := substrc(l_error_language, 1, lengthc(l_error_language) - 1);
+          end loop;
+          l_error_suffix := '[' || apex_escape.html(p_string => l_error_language) || '] ';
         end if;
       end if;
       l_idx := l_idx + 1;
@@ -488,8 +495,10 @@ begin
     --   -- message not defined yet
     --   p_result.message := apex_lang.message('#LABEL# must have some value.');
     -- end if;
-    -- add the language suffix, if the error doesn't apply to the language being displayed.
-    p_result.message := l_error_suffix || p_result.message;
+    -- Keep the complete translated error if there is no room for the prefix.
+    if lengthb(l_error_suffix) + lengthb(p_result.message) <= c_max_message_bytes then
+      p_result.message := l_error_suffix || p_result.message;
+    end if;
   else
     p_result.message := '';
   end if;
