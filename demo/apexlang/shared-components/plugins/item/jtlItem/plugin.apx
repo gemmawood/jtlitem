@@ -218,9 +218,9 @@ plugin jtlItem (
               l_messages := p_plugin.attributes.get_varchar2('attribute_02'); -- for MLS messages
               l_languages_list := apex_plugin_util.get_plsql_function_result(p_plugin.attributes.get_varchar2('attribute_01')); -- Enabled Language List
             
-              apex_debug.message('Default language: %s', p_item.attributes.get_varchar2('attribute_01'));
-              apex_debug.message('Edit languages: %s', p_item.attributes.get_varchar2('attribute_02'));
-              apex_debug.message('Item Type: %s', p_item.attributes.get_varchar2('attribute_03'));
+              apex_debug.message('Default language: bytes=%s', lengthb(p_item.attributes.get_varchar2('attribute_01')));
+              apex_debug.message('Edit languages: bytes=%s', lengthb(p_item.attributes.get_varchar2('attribute_02')));
+              apex_debug.message('Item Type: bytes=%s', lengthb(p_item.attributes.get_varchar2('attribute_03')));
             
               -- API v3 no longer substitutes attribute values automatically
               l_default_language := coalesce(p_item.attributes.get_varchar2('attribute_01', p_do_substitutions => true)
