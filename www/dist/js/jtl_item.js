@@ -693,10 +693,45 @@ $.widget( "ui.jtlItem", {
   },
 
 
+  // Build a language-name formatter in the item's session language, or null when unsupported.
+  _languageNames: function() {
+     var uiw = this;
+
+     if (typeof Intl === 'undefined' || typeof Intl.DisplayNames !== 'function') {
+        return null;
+     }
+     try {
+        return new Intl.DisplayNames([uiw.options.lang], { type: 'language', fallback: 'none' });
+     }
+     catch (e) {
+        return null;
+     }
+  },
+
+
+  // Return the display name for a language code, falling back to the code itself when unknown or invalid.
+  _languageName: function(displayNames, lang) {
+     var code = String(lang),
+         name;
+
+     if (displayNames) {
+        try {
+           name = displayNames.of(code);
+        }
+        catch (e) {
+           name = undefined;
+        }
+     }
+     return name ? String(name) : code;
+  },
+
+
   _showDialog: function() {
      var uiw = this,
          DIALOG_CLASS = 'ui-dialog',  // we prefer it to 'ui-dialog--apex' to avoid re-centering
          messages = uiw._values.messages,
+         displayNames = uiw._languageNames(),
+         idPrefix = uiw._ns.replace(/^\./, '').replace(/[^\w-]/g, '_'),
          make = function(tagName, attributes, text) {
             return uiw._topElement(tagName, attributes, text);
          },
@@ -732,8 +767,11 @@ $.widget( "ui.jtlItem", {
        // the translation of this language, the JSON may not have one
        var stored = uiw._getTL(lang),
            translation = stored,
+           fieldId = idPrefix + '_' + index,
+           langName = uiw._languageName(displayNames, lang),
            field,
            row = make('tr', {'class': lang === uiw.options.lang ? 'selected' : null}),
+           langCell = make('td', {'class': 't-Report-cell t-Form-inputContainer u-tC'}),
            valueCell = make('td', {'class': 't-Report-cell t-Form-inputContainer u-tL'});
 
        if (translation === undefined || translation === null) {
@@ -742,6 +780,7 @@ $.widget( "ui.jtlItem", {
 
        if (uiw.options.itemType === "TEXT") {
          field = make('input', {
+            id: fieldId,
             type: 'text',
             'class': 'text_field apex-item-text jtlitem-value',
             'data-lang': lang,
@@ -752,6 +791,7 @@ $.widget( "ui.jtlItem", {
        }
        else {
          field = make('textarea', {
+            id: fieldId,
             'class': 'textarea apex-item-textarea jtlitem-value',
             'data-lang': lang,
             cols: uiw._values.fieldSize,
@@ -767,7 +807,8 @@ $.widget( "ui.jtlItem", {
           text: field.value
        };
 
-       row.append(make('td', {'class': 't-Report-cell t-Form-inputContainer u-tC'}, lang), valueCell);
+       langCell.append(make('label', {'for': fieldId}, langName));
+       row.append(langCell, valueCell);
        rows.append(row);
      });
      table.append(rows);
